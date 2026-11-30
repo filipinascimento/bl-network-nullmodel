@@ -2,7 +2,7 @@
 [![Run on Brainlife.io](https://img.shields.io/badge/Brainlife-bl.app.1-blue.svg)](https://doi.org/10.25663/brainlife.app.277)
 
 # Network Null-Models
-Generates a esemble of networks according to null models that try to reproduce the data. Erdos reyni (random), Barabási-Albert and Configuration model are implemented.
+Generates an ensemble of null-model networks for each graph in a JGF input. Erdős–Rényi (random) preserves the vertex and edge counts, Barabási–Albert approximates the edge count, and the configuration model preserves the source degree sequence.
 
 ### Authors
 - [Filipi N. Silva](https://filipinascimento.github.io)
@@ -64,7 +64,16 @@ A sample dataset is provided in folder `data` and `config-sample.json`
 
 ## Output
 
-The output is a `network` datatype containing just the generated realizations of the null model.
+The output is a `network` datatype containing the generated realizations. By default,
+the app generates 100 realizations per input graph. Realizations are grouped in
+input order and have zero-based `null-models-source-index` and
+`null-models-sample-index` graph attributes. If a downstream app expects one
+ensemble for one observed graph, pass a single graph to this app.
+
+The `weights` option accepts `ignore`, `sample` (with replacement from the input
+edge weights), or `average` (the input mean). The selected rule applies to each
+generated edge, even when the generated and input edge counts differ. The
+configuration option `vl` requires an undirected graph.
 
 
 ### Dependencies

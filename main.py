@@ -3,13 +3,10 @@
 import sys
 import os.path
 from os.path import join as PJ
-import re
 import json
 import numpy as np
-from tqdm import tqdm
 import igraph as ig
-import jgf
-# import infomap
+import jgf.igraph
 import math
 
 
@@ -20,7 +17,7 @@ class NumpyEncoder(json.JSONEncoder):
 			np.int16, np.int32, np.int64, np.uint8,
 			np.uint16, np.uint32, np.uint64)):
 			ret = int(obj)
-		elif isinstance(obj, (np.float_, np.float16, np.float32, np.float64)):
+		elif isinstance(obj, (np.floating,)):
 			ret = float(obj)
 		elif isinstance(obj, (np.ndarray,)): 
 			ret = obj.tolist()
@@ -84,7 +81,7 @@ with open(configFilename, "r") as fd:
 
 modelMethod = "random"
 weightMethod = "ignore"
-nullCount = 1000
+nullCount = 100
 configurationMethod = "simple"
 
 if("method" in config):
@@ -93,52 +90,87 @@ if("method" in config):
 if("weights" in config):
 	weightMethod = config["weights"].lower()
 
-if("count" in config and config["count"]):
-	nullCount = int(config["count"])
+if "count" in config and config["count"] is not None:
+	try:
+		value = float(config["count"])
+		if not math.isfinite(value) or value < 1 or value != int(value):
+			raise ValueError()
+		nullCount = int(value)
+	except (ValueError, TypeError, OverflowError):
+		exitAppWithError("count must be a positive integer.")
 
 if("configuration-method" in config):
 	configurationMethod = config["configuration-method"].lower()
 
-networks = jgf.igraph.load(config["network"], compressed=True)
+if modelMethod not in ("random", "barabasi", "configuration"):
+	exitAppWithError("model %s is not valid." % modelMethod)
+if weightMethod not in ("ignore", "sample", "average"):
+	exitAppWithError("weights must be ignore, sample, or average.")
+if modelMethod == "configuration" and configurationMethod not in ("simple", "no_multiple", "vl"):
+	exitAppWithError("configuration-method must be simple, no_multiple, or vl.")
 
-if(len(networks)>1):
-	warning("Multiple networks were found in the network data. Null models are being generated only for the first network entry in the list.")
+networks = jgf.igraph.load(config["network"], compressed=True)
+if not networks:
+	exitAppWithError("No network found in data. Null models require at least one network in the file.")
+
+
+def barabasi_edges(n, m):
+	# Default igraph BA adds up to m distinct connections from each new vertex.
+	return m * n - m * (m + 1) // 2
+
+
+def barabasi_m(n, edges):
+	low, high = 0, max(n - 1, 0)
+	while low < high:
+		mid = (low + high) // 2
+		if barabasi_edges(n, mid) < edges:
+			low = mid + 1
+		else:
+			high = mid
+	# Keep nonempty inputs nonempty even when a BA realization is necessarily denser.
+	prev = max(1, low - 1) if edges else 0
+	return min((prev, low), key=lambda m: abs(barabasi_edges(n, m) - edges))
+
+
+def make_topology(network):
+	n, edges, directed = network.vcount(), network.ecount(), network.is_directed()
+	if not edges:
+		return ig.Graph(n=n, directed=directed)
+	if modelMethod == "random":
+		return ig.Graph.Erdos_Renyi(n=n, m=edges, directed=directed)
+	if modelMethod == "barabasi":
+		return ig.Graph.Barabasi(n=n, m=barabasi_m(n, edges), directed=directed)
+	if directed:
+		return ig.Graph.Degree_Sequence(network.outdegree(), network.indegree(), method=configurationMethod)
+	return ig.Graph.Degree_Sequence(network.degree(), method=configurationMethod)
+
 
 outputNetworks = []
+for source_index, network in enumerate(networks):
+	if modelMethod == "configuration" and configurationMethod == "vl" and network.is_directed():
+		exitAppWithError("configuration-method vl requires an undirected network.")
+	try:
+		for sample_index in range(nullCount):
+			gnull = make_topology(network)
+			if weightMethod != "ignore" and "weight" in network.edge_attributes():
+				weights = network.es["weight"]
+				count = gnull.ecount()
+				if count == 0:
+					gnull.es["weight"] = []
+				elif weightMethod == "sample":
+					gnull.es["weight"] = np.random.choice(weights, count).tolist()
+				else:
+					gnull.es["weight"] = [float(np.mean(weights))] * count
 
-if(len(networks)==0):
-	error("No network found in data. Null models requires one network in the file.")
-else:	
-	network = networks[0]
-	for _ in range(nullCount):
-		if(modelMethod=="random"):
-			gnull = ig.Graph.Erdos_Renyi(n=network.vcount(),m=network.ecount(),directed=network.is_directed())
-		elif(modelMethod=="barabasi"):
-			gnull = ig.Graph.Barabasi(n=network.vcount(),m=round(0.5*network.ecount()/network.vcount()),directed=network.is_directed())
-		elif(modelMethod=="configuration"):
-			if(network.is_directed()):
-				indegree = network.indegree()
-				outdegree = network.outdegree()
-				gnull = ig.Graph.Degree_Sequence(outdegree, indegree, method=configurationMethod)
-			else:
-				gnull = ig.Graph.Degree_Sequence(network.degree(), method=configurationMethod)
-		else:
-			exitAppWithError("model %s is not valid."%modelMethod)
+			gnull["null-models"] = nullCount
+			gnull["null-models-method"] = modelMethod
+			gnull["null-models-weightMethod"] = weightMethod
+			gnull["null-models-configurationMethod"] = configurationMethod
+			gnull["null-models-source-index"] = source_index
+			gnull["null-models-sample-index"] = sample_index
+			outputNetworks.append(gnull)
+	except (ig.InternalError, ValueError, TypeError) as exc:
+		exitAppWithError("Cannot generate a null model for input graph %s: %s" % (source_index, exc))
 
-		if("weight" in network.edge_attributes()):
-			if(weightMethod == "sample"):
-				gnull.es["weight"] = np.random.choice(network.es['weight'],network.ecount())
-			elif(weightMethod == "average"):
-				gnull.es["weight"] = np.ones(network.ecount())*(np.mean(network.es['weight']))
-		
-		
-		gnull["null-models"] = nullCount
-		gnull["null-models-method"] = modelMethod
-		gnull["null-models-weightMethod"] = weightMethod
-		gnull["null-models-configurationMethod"] = configurationMethod
-		outputNetworks.append(gnull)
-
-jgf.igraph.save(outputNetworks,outputFile, compressed=True)
-
+jgf.igraph.save(outputNetworks, outputFile, compressed=True)
 exitApp()
-
