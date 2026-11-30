@@ -141,7 +141,18 @@ def make_topology(network):
 	if modelMethod == "barabasi":
 		return ig.Graph.Barabasi(n=n, m=barabasi_m(n, edges), directed=directed)
 	if directed:
-		return ig.Graph.Degree_Sequence(network.outdegree(), network.indegree(), method=configurationMethod)
+		out_degree, in_degree = network.outdegree(), network.indegree()
+		try:
+			return ig.Graph.Degree_Sequence(out_degree, in_degree, method=configurationMethod)
+		except ig.InternalError:
+			# The pinned igraph 0.7.1 can reject feasible directed sequences.
+			# When the input itself supplies a simple realization, start there
+			# and randomize with bounded degree-preserving edge swaps instead.
+			if configurationMethod != "no_multiple" or not network.is_simple():
+				raise
+			result = ig.Graph(n=n, edges=network.get_edgelist(), directed=True)
+			result.rewire(n=max(10 * edges, 1), mode="simple")
+			return result
 	return ig.Graph.Degree_Sequence(network.degree(), method=configurationMethod)
 
 
