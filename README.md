@@ -89,6 +89,12 @@ reporting expects one ensemble for one observed graph, pass a single input graph
 The rule applies to every generated edge, even when the input and output edge
 counts differ. The Barabási–Albert model is approximate in edge count.
 
+For directed `no_multiple`, if the legacy igraph sampler rejects a feasible
+degree sequence and the input graph is simple, the runner falls back to a
+bounded degree-preserving rewire of the input topology. This preserves both
+in- and out-degrees and excludes loops and parallel edges; it does not guarantee
+a uniform sample. The fallback requires a simple input graph.
+
 ## Citing
 
 If you use this App, please cite it, the software it builds on and brainlife.io:
